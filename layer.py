@@ -57,12 +57,7 @@ def operation(method):
                     self.logger.info("%s %s: %s", method.__name__, args[:1], bool(result))
                     return result
             except (OSError, ValueError, RegistryError, subprocess.SubprocessError) as exc:
-                self.last_error = str(exc)
-                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
-                    self.last_error += "\n" + exc.stderr.strip()[-2000:]
-                self.logger.exception("%s failed", method.__name__)
-                print(f"Error: {self.last_error}")
-                return False
+                return self._handle_error(method.__name__, exc)
     return wrapped
 
 
@@ -145,6 +140,14 @@ class PackageAbstractionLayer:
     @last_error.setter
     def last_error(self, value):
         self._thread_state.last_error = value
+
+    def _handle_error(self, method_name, exc):
+        self.last_error = str(exc)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            self.last_error += "\n" + exc.stderr.strip()[-2000:]
+        self.logger.exception("%s failed", method_name)
+        print(f"Error: {self.last_error}")
+        return False
 
     def _app_path(self, name):
         self._validate_name(name)
@@ -390,38 +393,73 @@ class PackageAbstractionLayer:
                 print(f"  {name} — by {info.get('credit_to', '')} ({info.get('license', '')})")
                 print(f"    Source: {info.get('source_url', '')}")
 
-    @operation
     def download_app(self, name, apps_dir=None, timeout=1800, progress_callback=None, cancel_event=None):
-        info = self._app(name)
-        self._validate_url(info.get("source_url", ""))
-        if apps_dir is not None and Path(apps_dir).resolve() != self.apps_dir:
-            raise ValueError("Downloads must stay in this registry's apps directory")
-        dest = self._app_path(name)
-        if dest.exists():
-            if not info.get("commit"):
-                raise ValueError(f"Unregistered files exist at {dest}; move them aside before downloading.")
-            info["verified"] = False
-            self._save_cache()
-            commit = self._inspect_source(name, info, progress_callback, cancel_event)
-        else:
-            self.apps_dir.mkdir(parents=True, exist_ok=True)
-            staging = Path(tempfile.mkdtemp(prefix=f".download-{name}-", dir=self.apps_dir))
+        self.last_error = ""
+        staging = None
+        try:
+            with self._operation_lock:
+                with self.store.locked():
+                    self.packages = self.store.read()
+                    if self._migrate():
+                        self._save_cache()
+                    info = self._app(name)
+                    source_url = info.get("source_url", "")
+                    self._validate_url(source_url)
+                    if apps_dir is not None and Path(apps_dir).resolve() != self.apps_dir:
+                        raise ValueError("Downloads must stay in this registry's apps directory")
+                    dest = self._app_path(name)
+                    if dest.exists():
+                        if not info.get("commit"):
+                            raise ValueError(f"Unregistered files exist at {dest}; move them aside before downloading.")
+                        info["verified"] = False
+                        self._save_cache()
+                        commit = self._inspect_source(name, info, progress_callback, cancel_event)
+                        info.update(local_path=str(dest), commit=commit, source_downloaded=True, verified=False)
+                        self._save_cache()
+                        self._report_progress(progress_callback, 100, "Download complete")
+                        print(f"Source downloaded: {dest} ({commit[:7]}). Use install or link to run the app.")
+                        self.logger.info("download_app %s: %s", (name,), True)
+                        return True
+                    self.apps_dir.mkdir(parents=True, exist_ok=True)
+                    staging = Path(tempfile.mkdtemp(prefix=f".download-{name}-", dir=self.apps_dir))
+
+            # Run the long-lived clone outside the registry lock so other operations remain responsive.
             self._report_progress(progress_callback, 0, f"Preparing download for {name}")
-            try:
-                self._clone_source(info["source_url"], staging, timeout, progress_callback, cancel_event)
-                self._report_progress(progress_callback, 98, "Recording the downloaded commit")
-                if cancel_event is not None and cancel_event.is_set():
-                    raise OperationCancelled("Operation cancelled by user.")
-                commit = self._git(staging, "rev-parse", "HEAD")
-                staging.rename(dest)
-            finally:
-                if staging.exists():
+            self._clone_source(source_url, staging, timeout, progress_callback, cancel_event)
+            self._report_progress(progress_callback, 98, "Recording the downloaded commit")
+            if cancel_event is not None and cancel_event.is_set():
+                raise OperationCancelled("Operation cancelled by user.")
+            commit = self._git(staging, "rev-parse", "HEAD")
+
+            with self._operation_lock:
+                with self.store.locked():
+                    self.packages = self.store.read()
+                    if self._migrate():
+                        self._save_cache()
+                    info = self._app(name)
+                    dest = self._app_path(name)
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise OperationCancelled("Operation cancelled by user.")
+                    if dest.exists():
+                        if not info.get("commit"):
+                            raise ValueError(f"Unregistered files exist at {dest}; move them aside before downloading.")
+                        commit = self._inspect_source(name, info, progress_callback, cancel_event)
+                    else:
+                        staging.rename(dest)
+                    info.update(local_path=str(dest), commit=commit, source_downloaded=True, verified=False)
+                    self._save_cache()
+            self._report_progress(progress_callback, 100, "Download complete")
+            print(f"Source downloaded: {dest} ({commit[:7]}). Use install or link to run the app.")
+            self.logger.info("download_app %s: %s", (name,), True)
+            return True
+        except (OSError, ValueError, RegistryError, subprocess.SubprocessError) as exc:
+            return self._handle_error("download_app", exc)
+        finally:
+            if staging is not None and staging.exists():
+                try:
                     self._rmtree(staging)
-        info.update(local_path=str(dest), commit=commit, source_downloaded=True, verified=False)
-        self._save_cache()
-        self._report_progress(progress_callback, 100, "Download complete")
-        print(f"Source downloaded: {dest} ({commit[:7]}). Use install or link to run the app.")
-        return True
+                except (OSError, ValueError):
+                    self.logger.exception("Failed to remove staging directory %s", staging)
 
     def download_all(self, apps_dir=None):
         names = [name for name, info in self.snapshot().items() if info.get("type") == "bundled_app"]
@@ -442,16 +480,37 @@ class PackageAbstractionLayer:
         self._save_cache()
         return True
 
-    @operation
     def verify_app(self, name, progress_callback=None, cancel_event=None):
-        info = self._app(name)
-        info["verified"] = False
-        self._save_cache()
-        commit = self._inspect_source(name, info, progress_callback, cancel_event)
-        info.update(verified=True, verified_at=now())
-        self._save_cache()
-        print(f"'{name}' source verified ({commit[:7]}): clean working tree and valid Git objects.")
-        return True
+        self.last_error = ""
+        try:
+            with self._operation_lock:
+                with self.store.locked():
+                    self.packages = self.store.read()
+                    if self._migrate():
+                        self._save_cache()
+                    info = self._app(name)
+                    info["verified"] = False
+                    self._save_cache()
+                    info_snapshot = dict(info)
+
+            # Inspect Git objects outside the registry lock so other operations are not blocked.
+            commit = self._inspect_source(name, info_snapshot, progress_callback, cancel_event)
+
+            with self._operation_lock:
+                with self.store.locked():
+                    self.packages = self.store.read()
+                    if self._migrate():
+                        self._save_cache()
+                    info = self._app(name)
+                    if not info.get("source_downloaded") or info.get("commit") != commit:
+                        raise ValueError(f"'{name}' source state changed during verification")
+                    info.update(verified=True, verified_at=now())
+                    self._save_cache()
+            print(f"'{name}' source verified ({commit[:7]}): clean working tree and valid Git objects.")
+            self.logger.info("verify_app %s: %s", (name,), True)
+            return True
+        except (OSError, ValueError, RegistryError, subprocess.SubprocessError) as exc:
+            return self._handle_error("verify_app", exc)
 
     @staticmethod
     def _force_remove_readonly(func, path, exc_info):

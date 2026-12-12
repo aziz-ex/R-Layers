@@ -224,38 +224,59 @@ pre{direction:ltr;text-align:left;white-space:pre-wrap;background:var(--panel);b
 </main>
 <script>
 const TOKEN="__TOKEN__";
-let S, forced=new URLSearchParams(location.search).get("lang")||"", busy=false;
+let S, forced=new URLSearchParams(location.search).get("lang")||"", busy=false, loading=false, reloadPending=false, lastMainKey="", lastJobsKey="", pollTimer=null;
 const $=id=>document.getElementById(id);
 function el(tag,props,...kids){const e=document.createElement(tag);Object.assign(e,props||{});e.append(...kids);return e}
-function btn(label,fn,cls){return el("button",{textContent:label,className:cls,onclick:fn})}
+function btn(label,fn,cls,sourceApp=""){const b=el("button",{textContent:label,className:cls,onclick:fn});if(sourceApp)b.dataset.sourceApp=sourceApp.toLowerCase();return b}
 
+function schedulePoll(){
+  clearTimeout(pollTimer);
+  const active=Boolean(S&&S.jobs&&S.jobs.some(j=>j.status==="queued"||j.status==="running"));
+  pollTimer=setTimeout(()=>{if(!busy&&!document.hidden)load();else schedulePoll()},active?1000:5000);
+}
 async function load(){
+  if(loading){reloadPending=true;return}
+  loading=true;
   try{
-    const r=await fetch("/api/state"+(forced?"?lang="+encodeURIComponent(forced):""));
-    const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");
-    S=d;render();
+    do{
+      reloadPending=false;
+      const r=await fetch("/api/state"+(forced?"?lang="+encodeURIComponent(forced):""));
+      const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");
+      S=d;render();
+    }while(reloadPending);
   }catch(e){$("log").textContent=String(e)}
+  finally{loading=false;schedulePoll()}
 }
 function render(){
   const t=S.t, sys=S.system;
-  document.documentElement.lang=S.lang;
-  document.documentElement.dir=S.rtl?"rtl":"ltr";
-  document.title=t.title;
-  $("sub").textContent=t.subtitle;
-  $("lang-label").textContent=t.language;
-  $("lang").replaceChildren(...[["",t.auto],["en","English"],["ar","العربية"]]
-    .map(([v,l])=>el("option",{value:v,textContent:l,selected:v===forced})));
-  const kv=(k,v)=>el("span",{},el("b",{textContent:k+": "}),v);
-  $("sys").replaceChildren(kv(t.kernel,sys.kernel+" "+sys.release),kv(t.arch,sys.machine),
-    kv(t.syslang,sys.lang),kv(t.translation,t["mode_"+S.mode]),kv(t.version,S.version));
-  $("guide-title").textContent=t.getting_started;$("guide-text").textContent=t.getting_started_text;
-  $("summary").textContent=t.summary.replace("{installed}",S.apps.filter(a=>a.installed).length).replace("{sources}",S.apps.filter(a=>a.source_downloaded).length);
-  $("apps-title").textContent=t.apps;
-  $("jobs-title").textContent=t.jobs_title;
-  $("log-title").textContent=t.log_title;
-  $("scan").textContent=t.scan;
-  $("list").replaceChildren(...(S.apps.length?S.apps.map(row):[el("p",{className:"sub",textContent:t.no_apps})]));
-  renderJobs();
+  const mainKey=JSON.stringify({v:S.version,sys,lang:S.lang,mode:S.mode,rtl:S.rtl,apps:S.apps,forced});
+  const jobsKey=JSON.stringify({lang:S.lang,jobs:S.jobs});
+  const mainChanged=mainKey!==lastMainKey;
+  if(mainChanged){
+    lastMainKey=mainKey;
+    document.documentElement.lang=S.lang;
+    document.documentElement.dir=S.rtl?"rtl":"ltr";
+    document.title=t.title;
+    $("sub").textContent=t.subtitle;
+    $("lang-label").textContent=t.language;
+    $("lang").replaceChildren(...[["",t.auto],["en","English"],["ar","العربية"]]
+      .map(([v,l])=>el("option",{value:v,textContent:l,selected:v===forced})));
+    const kv=(k,v)=>el("span",{},el("b",{textContent:k+": "}),v);
+    $("sys").replaceChildren(kv(t.kernel,sys.kernel+" "+sys.release),kv(t.arch,sys.machine),
+      kv(t.syslang,sys.lang),kv(t.translation,t["mode_"+S.mode]),kv(t.version,S.version));
+    $("guide-title").textContent=t.getting_started;$("guide-text").textContent=t.getting_started_text;
+    $("summary").textContent=t.summary.replace("{installed}",S.apps.filter(a=>a.installed).length).replace("{sources}",S.apps.filter(a=>a.source_downloaded).length);
+    $("apps-title").textContent=t.apps;
+    $("jobs-title").textContent=t.jobs_title;
+    $("log-title").textContent=t.log_title;
+    $("scan").textContent=t.scan;
+    $("list").replaceChildren(...(S.apps.length?S.apps.map(row):[el("p",{className:"sub",textContent:t.no_apps})]));
+  }
+  if(mainChanged||jobsKey!==lastJobsKey){
+    lastJobsKey=jobsKey;
+    renderJobs();
+  }
+  updateButtons();
 }
 function row(a){
   const t=S.t, locked=a.protection==="system";
@@ -274,15 +295,21 @@ function row(a){
     },""));
     else acts.append(el("span",{className:"lock",textContent:t.manual_install}));
   }
-  acts.append(a.source_downloaded?btn(t.verify,()=>act("verify",a.name),""):btn(t.download,()=>act("download",a.name),""));
-  if(a.source_downloaded)acts.append(locked?el("span",{className:"lock",textContent:t.locked_hint}):btn(t.remove,()=>act("remove",a.name),"danger"));
+  acts.append(a.source_downloaded?btn(t.verify,()=>act("verify",a.name),"",a.name):btn(t.download,()=>act("download",a.name),"",a.name));
+  if(a.source_downloaded)acts.append(locked?el("span",{className:"lock",textContent:t.locked_hint}):btn(t.remove,()=>act("remove",a.name),"danger",a.name));
   return el("div",{className:"app "+(locked?"system":"removable")},
     el("div",{},el("div",{className:"name",textContent:a.name}),el("div",{className:"meta",textContent:a.credit}),el("div",{className:"row"},...tags)),acts);
 }
+function updateButtons(){
+  const activeApps=new Set((S&&S.jobs||[]).filter(j=>j.status==="queued"||j.status==="running").map(j=>j.name.toLowerCase()));
+  $("scan").disabled=busy;
+  document.querySelectorAll("#list button").forEach(b=>{
+    const app=b.dataset.sourceApp||"";
+    b.disabled=busy||(Boolean(app)&&activeApps.has(app));
+  });
+}
 function renderJobs(){
-  const t=S.t, active=S.jobs.some(j=>j.status==="queued"||j.status==="running");
-  $("scan").disabled=busy||active;
-  document.querySelectorAll("#list button").forEach(b=>b.disabled=busy||active);
+  const t=S.t;
   const cards=S.jobs.map(j=>{
     const title=el("div",{className:"job-top"},
       el("b",{textContent:j.name+" · "+(j.action==="download"?t.download:t.verify)}),
@@ -333,7 +360,7 @@ async function act(action,name,executable=""){
       body:JSON.stringify({action,name,executable})});
     const d=await r.json();$("log").textContent=d.log||d.error||"";
   }catch(e){$("log").textContent=String(e)}
-  busy=false;await load();
+  busy=false;updateButtons();await load();
 }
 async function startJob(action,name){
   if(busy||!S)return;
@@ -352,8 +379,8 @@ async function cancelJob(id){
 }
 $("lang").onchange=e=>{forced=e.target.value;load()};
 $("scan").onclick=()=>act("scan","");
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!busy)load()});
 load();
-setInterval(()=>{if(!busy)load()},1000);
 </script></body></html>"""
 
 
@@ -452,8 +479,8 @@ class Handler(BaseHTTPRequestHandler):
         if not LOCK.acquire(blocking=False):
             return self._send(409, json.dumps({"error": "another browser action is busy"}))
         try:
-            if get_jobs().has_active():
-                return self._send(409, json.dumps({"error": "a background source job is active"}))
+            if action == "remove" and get_jobs().has_active_for(name):
+                return self._send(409, json.dumps({"error": "a background source job is active for this app"}))
             with contextlib.redirect_stdout(buf):
                 try:
                     if action == "scan":

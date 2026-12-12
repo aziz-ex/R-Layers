@@ -107,6 +107,11 @@ class BackgroundJobs:
         with self._lock:
             return any(job.get("status") in ACTIVE for job in self._jobs)
 
+    def has_active_for(self, name):
+        with self._lock:
+            target = name.casefold()
+            return any(job.get("status") in ACTIVE and job.get("name", "").casefold() == target for job in self._jobs)
+
     def _find(self, job_id):
         return next((job for job in self._jobs if job.get("id") == job_id), None)
 

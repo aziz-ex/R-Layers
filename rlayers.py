@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """R-Layers entry point: picks the right interface for the current session.
 
@@ -143,8 +142,7 @@ def download_all():
 
 def app_menu(t, name, info):
     print(f"\n{name}: {label(t, info)}")
-    print(f" 1. {t['download']}\n 2. {t['verify']}\n 3. {t['remove']}\n 0. {t['cli_back']}")
-    print(f" 4. {t['install']}\n 5. {t['launch']}")
+    print(f" 1. {t['download']}\n 2. {t['verify']}\n 3. {t['remove']}\n 4. {t['install']}\n 5. {t['launch']}\n 0. {t['cli_back']}")
     choice = pick(t["cli_prompt"])
     if choice in (0, None):
         return

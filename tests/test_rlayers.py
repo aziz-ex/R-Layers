@@ -276,6 +276,25 @@ class SourceTests(IsolatedCase):
         self.assertTrue(manager.verify_app("Firefox"))
         self.assertTrue(manager.download_app("Firefox"))
 
+    def test_clone_releases_registry_lock_for_concurrent_operations(self):
+        manager = self.manager()
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_clone(url, destination, timeout, progress_callback, cancel_event):
+            started.set()
+            release.wait(5)
+            raise subprocess.CalledProcessError(1, "git clone", stderr="stopped")
+
+        with patch.object(manager, "_clone_source", side_effect=slow_clone):
+            worker = threading.Thread(target=manager.download_app, args=("Firefox",))
+            worker.start()
+            self.assertTrue(started.wait(2))
+            self.assertTrue(manager.link_app("VLC", sys.executable))
+            release.set()
+            worker.join(timeout=5)
+        self.assertTrue(manager.get_package("VLC")["installed"])
+
 
 class DependencyTests(IsolatedCase):
     def test_dependency_order(self):
@@ -557,6 +576,43 @@ class WebTests(IsolatedCase):
             self.assertEqual(self.request("POST", "/api/action", body, {"X-Token": web.TOKEN})[0], 409)
             self.assertEqual(self.request("GET", "/api/state")[0], 200)
 
+    def test_other_actions_stay_available_during_background_download_while_same_app_remove_is_blocked(self):
+        started = threading.Event()
+
+        def wait_for_cancel(name, progress_callback, cancel_event):
+            started.set()
+            cancel_event.wait(5)
+            self.manager_instance.last_error = "Operation cancelled by user."
+            return False
+
+        with patch.object(self.manager_instance, "download_app", side_effect=wait_for_cancel):
+            status, data = self.request("POST", "/api/jobs", json.dumps({"action": "download", "name": "Firefox"}),
+                                        {"X-Token": web.TOKEN})
+            self.assertEqual(status, 202)
+            job_id = json.loads(data)["job"]["id"]
+            self.assertTrue(started.wait(2))
+
+            link_status, _ = self.request("POST", "/api/action",
+                                          json.dumps({"action": "link", "name": "VLC", "executable": sys.executable}),
+                                          {"X-Token": web.TOKEN})
+            self.assertEqual(link_status, 200)
+            self.assertTrue(self.manager_instance.get_package("VLC")["installed"])
+
+            remove_status, _ = self.request("POST", "/api/action",
+                                            json.dumps({"action": "remove", "name": "Firefox"}),
+                                            {"X-Token": web.TOKEN})
+            self.assertEqual(remove_status, 409)
+
+            self.assertEqual(self.request("POST", f"/api/jobs/{job_id}/cancel", headers={"X-Token": web.TOKEN})[0], 200)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                state = json.loads(self.request("GET", "/api/state")[1])
+                job = next(item for item in state["jobs"] if item["id"] == job_id)
+                if job["status"] == "cancelled":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(job["status"], "cancelled")
+
 
 class CliTests(IsolatedCase):
     def cli(self, *args, cache=None):
@@ -594,6 +650,19 @@ class CliTests(IsolatedCase):
         for raw, expected in (("١٢", 12), ("\u200f٢", 2), ("q", 0), ("bad", -1)):
             with patch("builtins.input", return_value=raw):
                 self.assertEqual(rlayers.pick("> "), expected)
+
+    def test_rlayers_script_starts_with_shebang(self):
+        content = (PROJECT_DIR / "rlayers.py").read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("#!/usr/bin/env python3\n"))
+
+    def test_app_menu_lists_back_option_last(self):
+        strings, _, _ = rlayers.strings_for("en")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), patch("rlayers.pick", return_value=0):
+            rlayers.app_menu(strings, "Firefox", {"installed": False, "source_downloaded": False, "protection": "removable"})
+        output = buf.getvalue()
+        positions = [output.index(f" {n}. ") for n in (1, 2, 3, 4, 5, 0)]
+        self.assertEqual(positions, sorted(positions))
 
 
 if __name__ == "__main__":

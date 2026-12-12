@@ -12,7 +12,7 @@ from version import __version__  # noqa: E402
 RELEASE_FILES = (
     "layer.py", "storage.py", "app_runtime.py", "diagnostics.py", "background_jobs.py", "rlayers.py",
     "rlayers_web.py", "version.py", "README.md", "QUICKSTART.ar.md", "CHANGELOG.md",
-    "ROADMAP.md", "LICENSE", "scripts/build_release.py", "tests/test_rlayers.py",
+    "ROADMAP.md", "SECURITY.md", "LICENSE", "scripts/build_release.py", "tests/test_rlayers.py",
     "tests/test_release.py", ".github/workflows/tests.yml", ".gitignore",
 )
 

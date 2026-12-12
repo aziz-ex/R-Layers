@@ -1,6 +1,11 @@
 # R-Layers
 
-**Version 0.3.0** · [Download the latest release](https://github.com/aziz-ex/R-Layers/releases/latest) · [البداية بالعربية](QUICKSTART.ar.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[![Tests](https://github.com/aziz-ex/R-Layers/actions/workflows/tests.yml/badge.svg)](https://github.com/aziz-ex/R-Layers/actions/workflows/tests.yml)
+[![Latest release](https://img.shields.io/github/v/release/aziz-ex/R-Layers)](https://github.com/aziz-ex/R-Layers/releases/latest)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+**Version 0.3.0** · [Download the latest release](https://github.com/aziz-ex/R-Layers/releases/latest) · [البداية بالعربية](QUICKSTART.ar.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 R-Layers manages a catalog of open-source desktop apps and their source repositories. It provides a local web interface and a terminal menu, with Arabic and English support.
 
@@ -105,7 +110,7 @@ License labels below are catalog metadata for attribution. The downloaded upstre
 
 The default cache is `pkg_cache/` beside the Python sources, independent of the current working directory. Set `RLAYERS_CACHE_DIR` to an absolute directory to use an isolated registry. All managed source downloads stay inside that registry's `apps/` directory; redirected paths escaping it are rejected.
 
-Registry writes are atomic, retain the previous valid snapshot in `packages.json.bak`, and use an operating-system process lock shared by CLI/web operations. Web job history is stored separately in `web-jobs.json`; active work is marked interrupted after a server restart. A long operation may hold the registry lock; other mutations report a busy state while a web job is active. Web state reads remain available. The cache is intended for a local filesystem.
+Registry writes are atomic, retain the previous valid snapshot in `packages.json.bak`, and use an operating-system process lock shared by CLI/web operations. Web job history is stored separately in `web-jobs.json`; active work is marked interrupted after a server restart. Long source clones and Git integrity checks run outside the registry lock so reading state, scanning, linking, and launching apps remain responsive; removing a source is blocked only while a background job for that same app is active. The cache is intended for a local filesystem.
 
 Legacy registries are migrated on startup: catalog licenses, credits, and protection levels are updated; the old `installed` flag becomes `source_downloaded`; installed executable detection is separate. Old HEAD-only verification badges are cleared. Source files are retained.
 
@@ -141,7 +146,7 @@ python -m unittest discover -s tests -v
 
 Tests use temporary registries and local Git repositories, including real concurrent processes and HTTP requests, background job persistence, and cancellation cleanup. They do not download upstream apps, execute installers, or open desktop apps. Symlink checks skip if Windows does not grant symlink privileges.
 
-GitHub Actions is configured for Windows, Linux, and macOS with Python 3.10 and 3.14. A configured workflow does not establish that those remote jobs have run. Actual desktop installation and launch still require manual checks on each target platform.
+GitHub Actions runs the test suite and reproducible release build on Windows, Linux, and macOS with Python 3.10 and 3.14. Actual desktop installation and launch still require manual checks on each target platform.
 
 ## Building a downloadable release
 
