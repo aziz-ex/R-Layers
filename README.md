@@ -7,7 +7,7 @@
 
 **Version 0.3.0** · [Download the latest release](https://github.com/aziz-ex/R-Layers/releases/latest) · [البداية بالعربية](QUICKSTART.ar.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-R-Layers manages a catalog of open-source desktop apps and their source repositories. It provides a local web interface and a terminal menu, with Arabic and English support.
+R-Layers is a modular desktop layer above the OS kernel that manages open-source desktop apps, their source repositories, and lightweight system interfaces. It provides a built-in native desktop shell (`R-Layers Lite Shell`), a local web interface, and a terminal menu, with Arabic and English support.
 
 **Source downloaded** means a Git repository is stored in the cache. **Installed** means R-Layers has found or linked a runnable desktop executable. These states are independent: cloning Firefox does not install Firefox.
 
@@ -19,6 +19,7 @@ R-Layers manages a catalog of open-source desktop apps and their source reposito
 
 ```sh
 python rlayers.py
+python rlayers.py --shell --lang ar
 python rlayers.py --web --lang ar
 python rlayers.py --cli --lang en
 ```
@@ -28,6 +29,19 @@ The app catalog initializes automatically. The web server listens on `127.0.0.1:
 If the `python` command is unavailable, use your installation's `python3`, `py`, or full Python executable path.
 
 Start with `python rlayers.py doctor` to check readiness without modifying the registry. Use `doctor --json` for a structured report, `--version` for the release number, or `--web --no-browser` to serve the UI without opening a browser. The source ZIP needs an existing Python installation.
+
+## System interfaces (`R-Layers Lite Shell`)
+
+R-Layers ships with a built-in, zero-dependency native desktop shell (`interfaces/lite_shell.py`, powered by Python's Tkinter) and a system interface catalog (`interfaces/__init__.py`) for lightweight Linux desktop environments and window managers (`Openbox`, `i3`, `Sway`, `XFCE`, `LXQt`).
+
+```sh
+python rlayers.py --shell                # launch R-Layers Lite Shell
+python rlayers.py --shell --fullscreen   # fullscreen desktop-layer mode
+python rlayers.py interfaces             # list built-in and external system interfaces
+python rlayers.py set-interface i3       # select default system interface
+```
+
+`R-Layers Lite Shell` provides a fast top panel (kernel status, live clock, terminal shortcut, dark/light theme, Arabic/English toggle), instant keyboard search (`/` or `Ctrl+K`, `Enter` to launch, `F5` to scan), native file-picker app linking, and a System Interfaces tab.
 
 ## Existing installations
 

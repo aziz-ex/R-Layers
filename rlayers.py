@@ -2,8 +2,10 @@
 """R-Layers entry point: picks the right interface for the current session.
 
   python3 rlayers.py                   graphical session: web UI, otherwise terminal menu
-  python3 rlayers.py --web | --cli     force one of them
-  python3 rlayers.py list
+  python3 rlayers.py --shell           launch R-Layers Lite native desktop shell
+  python3 rlayers.py --web | --cli     force web UI or terminal menu
+  python3 rlayers.py list | interfaces
+  python3 rlayers.py set-interface ID
   python3 rlayers.py download|verify|remove NAME [--force]
   python3 rlayers.py download-all
 
@@ -22,6 +24,7 @@ from http.server import ThreadingHTTPServer
 
 import rlayers_web as web
 from rlayers_web import RTL, detect_system, get_layer, load_strings
+from interfaces import list_interfaces, set_active_interface
 from layer import DEFAULT_CACHE
 from storage import RegistryError, RegistryStore
 from version import __version__
@@ -119,6 +122,26 @@ def show_list(t):
         print(t["no_apps"])
     for n, (name, info) in enumerate(items, 1):
         print(f" {n}. {name}  {info.get('license', '')}  -  {label(t, info)}")
+    return items
+
+
+def show_interfaces(lang=""):
+    items = list_interfaces(get_layer().cache_dir)
+    is_ar = str(lang).lower().startswith("ar")
+    for n, item in enumerate(items, 1):
+        flags = []
+        if item["active"]:
+            flags.append("نشطة" if is_ar else "active")
+        flags.append(("مدمجة" if is_ar else "built-in") if item["kind"] == "builtin" else item["license"])
+        if item["available"]:
+            flags.append("متوفرة" if is_ar else "available")
+        elif not item["supported_on_system"]:
+            flags.append("للينكس فقط" if is_ar else "Linux only")
+        else:
+            flags.append("غير مثبّتة" if is_ar else "not installed")
+        desc = item["description_ar"] if is_ar else item["description_en"]
+        print(f" {n}. {item['name']} ({item['id']})  -  {', '.join(flags)}")
+        print(f"    {desc}")
     return items
 
 
@@ -260,29 +283,33 @@ def main():
     p = argparse.ArgumentParser(prog="rlayers.py", description="R-Layers package and app manager")
     p.add_argument("--version", action="version", version=f"R-Layers {__version__}")
     p.add_argument("command", nargs="?",
-                   choices=["list", "download", "download-all", "verify", "remove", "scan", "install", "link", "launch", "recover", "credits", "doctor"])
+                   choices=["list", "interfaces", "set-interface", "download", "download-all", "verify", "remove", "scan", "install", "link", "launch", "recover", "credits", "doctor"])
     p.add_argument("name", nargs="?")
     p.add_argument("executable", nargs="?", help="native executable path for link")
     p.add_argument("--dry-run", action="store_true", help="preview an install without executing it")
     p.add_argument("--json", action="store_true", help="machine-readable doctor report")
     p.add_argument("--no-browser", action="store_true", help="serve the web UI without opening a browser")
+    p.add_argument("--fullscreen", action="store_true", help="launch the desktop shell in fullscreen mode")
     p.add_argument("--force", action="store_true", help="allow removing a protected app")
     interface = p.add_mutually_exclusive_group()
     interface.add_argument("--web", action="store_true", help="force the web UI")
     interface.add_argument("--cli", action="store_true", help="force the terminal menu")
+    interface.add_argument("--shell", "--desktop", dest="shell", action="store_true", help="launch R-Layers Lite desktop shell")
     p.add_argument("--lang", default="", help="interface language code, e.g. en or ar")
     a = p.parse_args()
     if a.json and a.command != "doctor":
         p.error("--json is only valid with doctor")
-    if a.no_browser and (a.command or a.cli):
+    if a.no_browser and (a.command or a.cli or a.shell):
         p.error("--no-browser requires the web interface")
+    if a.fullscreen and not a.shell:
+        p.error("--fullscreen requires --shell")
     if a.dry_run and a.command != "install":
         p.error("--dry-run is only valid with install")
     if a.force and a.command != "remove":
         p.error("--force is only valid with remove")
     if a.executable and a.command != "link":
         p.error("an executable path is only valid with link")
-    if a.command in ("doctor", "recover", "list", "scan", "download-all", "credits") and a.name:
+    if a.command in ("doctor", "recover", "list", "interfaces", "scan", "download-all", "credits") and a.name:
         p.error(f"'{a.command}' does not take an app name")
     if a.command == "doctor":
         from diagnostics import diagnose, print_report
@@ -302,6 +329,13 @@ def main():
 
     if a.command == "list":
         show_list(strings_for(a.lang or detect_system()["lang"])[0])
+    elif a.command == "interfaces":
+        show_interfaces(a.lang or detect_system()["lang"])
+    elif a.command == "set-interface":
+        if not a.name:
+            p.error("'set-interface' needs an interface id")
+        chosen = set_active_interface(a.name, get_layer().cache_dir)
+        print(f"Active system interface set to: {chosen}")
     elif a.command == "download-all":
         sys.exit(0 if download_all() else 1)
     elif a.command == "scan":
@@ -314,6 +348,9 @@ def main():
         if a.command == "link" and not a.executable:
             p.error("link needs the native executable path")
         sys.exit(0 if run(a.command, a.name, force=a.force, dry_run=a.dry_run, executable=a.executable) else 1)
+    elif a.shell:
+        from interfaces.lite_shell import launch_lite_shell
+        sys.exit(0 if launch_lite_shell(get_layer(), lang=a.lang, fullscreen=a.fullscreen) else 1)
     elif a.web or a.no_browser or (graphical() and not a.cli):
         sys.exit(0 if serve_web(a.lang, open_browser=not a.no_browser) else 1)
     else:

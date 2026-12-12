@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app_runtime
+import interfaces
+from interfaces import lite_shell
 import rlayers
 import rlayers_web as web
 from background_jobs import BackgroundJobs
@@ -613,6 +615,59 @@ class WebTests(IsolatedCase):
                 time.sleep(0.02)
             self.assertEqual(job["status"], "cancelled")
 
+    def test_web_state_and_action_manage_system_interfaces(self):
+        status, data = self.request("GET", "/api/state?lang=ar")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertEqual(payload["active_interface"], "rlayers-lite")
+        self.assertTrue(any(item["id"] == "i3" for item in payload["interfaces"]))
+
+        set_status, set_data = self.request(
+            "POST", "/api/action", json.dumps({"action": "set_interface", "name": "i3"}), {"X-Token": web.TOKEN}
+        )
+        self.assertEqual(set_status, 200)
+        self.assertTrue(json.loads(set_data)["ok"])
+        updated = json.loads(self.request("GET", "/api/state")[1])
+        self.assertEqual(updated["active_interface"], "i3")
+
+        bad_status, _ = self.request(
+            "POST", "/api/action", json.dumps({"action": "set_interface", "name": "unknown-wm"}), {"X-Token": web.TOKEN}
+        )
+        self.assertEqual(bad_status, 400)
+
+
+class InterfaceTests(IsolatedCase):
+    def test_interfaces_catalog_defaults_to_lite_shell_and_persists_selection(self):
+        cache = self.root / "cache"
+        self.assertEqual(interfaces.get_active_interface(cache), "rlayers-lite")
+        self.assertEqual(interfaces.set_active_interface("Openbox", cache), "openbox")
+        self.assertEqual(interfaces.get_active_interface(cache), "openbox")
+        listed = interfaces.list_interfaces(cache)
+        self.assertTrue(next(item for item in listed if item["id"] == "openbox")["active"])
+        self.assertFalse(next(item for item in listed if item["id"] == "rlayers-lite")["active"])
+        with self.assertRaises(ValueError):
+            interfaces.set_active_interface("does-not-exist", cache)
+
+    def test_external_interface_install_commands_and_platform_checks(self):
+        self.assertEqual(interfaces.interface_install_command("i3", "Linux"), ["apt-get", "install", "--", "i3"])
+        self.assertEqual(interfaces.interface_install_command("xfce", "Linux"), ["apt-get", "install", "--", "xfce4"])
+        with self.assertRaises(ValueError):
+            interfaces.interface_install_command("i3", "Windows")
+        with self.assertRaises(ValueError):
+            interfaces.interface_install_command("rlayers-lite", "Linux")
+
+    def test_lite_shell_model_filtering_and_terminal_detection(self):
+        manager = self.manager()
+        self.assertTrue(manager.link_app("Firefox", sys.executable))
+        snapshot = lite_shell.build_shell_snapshot(manager, lang="ar")
+        self.assertEqual(snapshot["lang"], "ar")
+        self.assertEqual(snapshot["apps"][0]["name"], "Firefox")
+        filtered = lite_shell.filter_apps(snapshot["apps"], mode="installed", query="fire")
+        self.assertEqual([item["name"] for item in filtered], ["Firefox"])
+        self.assertEqual(lite_shell.filter_apps(snapshot["apps"], mode="installed", query="vlc"), [])
+        with patch("interfaces.lite_shell.shutil.which", side_effect=lambda cmd: "/usr/bin/alacritty" if cmd == "alacritty" else None):
+            self.assertEqual(lite_shell.open_terminal_command("Linux"), ["/usr/bin/alacritty"])
+
 
 class CliTests(IsolatedCase):
     def cli(self, *args, cache=None):
@@ -663,6 +718,19 @@ class CliTests(IsolatedCase):
         output = buf.getvalue()
         positions = [output.index(f" {n}. ") for n in (1, 2, 3, 4, 5, 0)]
         self.assertEqual(positions, sorted(positions))
+
+    def test_cli_interfaces_and_set_interface_and_shell_flags(self):
+        listed = self.cli("interfaces", "--lang", "ar")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("rlayers-lite", listed.stdout)
+        self.assertIn("openbox", listed.stdout)
+
+        switched = self.cli("set-interface", "sway")
+        self.assertEqual(switched.returncode, 0, switched.stderr)
+        self.assertEqual(interfaces.get_active_interface(self.root / "cache"), "sway")
+
+        self.assertEqual(self.cli("--shell", "--web").returncode, 2)
+        self.assertEqual(self.cli("--fullscreen").returncode, 2)
 
 
 if __name__ == "__main__":

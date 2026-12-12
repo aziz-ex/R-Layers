@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import app_runtime
+from interfaces import get_active_interface, list_interfaces
 from layer import APPS, DEFAULT_CACHE
 from storage import RegistryStore
 from version import __version__
@@ -62,13 +63,21 @@ def diagnose(cache_dir=None):
     for manager in managers:
         available = shutil.which(manager)
         check(manager, "ok" if available else "warning", available or "Unavailable; use a manual installation and link its executable.")
+    interfaces = list_interfaces(cache)
+    active_interface = get_active_interface(cache)
+    lite = next((item for item in interfaces if item["id"] == "rlayers-lite"), None)
+    if lite:
+        check("shell", "ok" if lite["available"] else "warning",
+              "R-Layers Lite Shell (Tkinter) ready" if lite["available"] else "Install Python Tkinter to launch R-Layers Lite Shell.")
     return {"version": __version__, "system": platform.system(), "cache": str(cache),
-            "ok": all(item["status"] != "error" for item in checks), "checks": checks, "apps": apps}
+            "ok": all(item["status"] != "error" for item in checks), "checks": checks,
+            "apps": apps, "active_interface": active_interface, "interfaces": interfaces}
 
 
 def print_report(report):
     print(f"R-Layers {report['version']} | {report['system']}")
     print(f"Cache: {report['cache']}")
+    print(f"Active interface: {report.get('active_interface', 'rlayers-lite')}")
     for check in report["checks"]:
         print(f"[{check['status'].upper()}] {check['name']}: {check['detail']}")
     print("\nDesktop applications:")
@@ -77,3 +86,9 @@ def print_report(report):
         state = (app["executable"] or ("Installer: " + status["manager"] if status["available"] else
                  "Install manually, then link the executable"))
         print(f"  {app['name']}: {state}")
+    if report.get("interfaces"):
+        print("\nSystem interfaces:")
+        for iface in report["interfaces"]:
+            mark = " [active]" if iface["active"] else ""
+            avail = "available" if iface["available"] else ("Linux only" if not iface["supported_on_system"] else "not installed")
+            print(f"  {iface['name']} ({iface['id']}){mark}: {avail}")

@@ -16,7 +16,22 @@ python rlayers.py doctor
 
 إذا كان اسم Python عندك `py` أو `python3`، استخدمه بدل `python` في الأوامر. `doctor` يوضح توفر Git ومدير الحزم وسلامة السجل، ويبحث عن التطبيقات المثبّتة. لا يثبّت برامج ولا يغيّر السجل. علامة `WARNING` توضح ميزة تحتاج أداة إضافية؛ علامة `ERROR` تحتاج إصلاحًا قبل المتابعة.
 
-## 3. فتح الواجهة العربية
+## 3. فتح واجهة النظام الخفيفة أو واجهة الويب
+
+لتشغيل **واجهة النظام الخفيفة السريعة** (`R-Layers Lite Shell` بدون متصفح):
+
+```sh
+python rlayers.py --shell --lang ar
+```
+
+ولإدارة واجهات النظام (مثل `R-Layers Lite Shell` وواجهات لينكس الخفيفة `Openbox` و`i3` و`Sway` و`XFCE` و`LXQt`):
+
+```sh
+python rlayers.py interfaces --lang ar
+python rlayers.py set-interface rlayers-lite
+```
+
+أو افتح الواجهة المحلية عبر المتصفح:
 
 ```sh
 python rlayers.py --web --lang ar
